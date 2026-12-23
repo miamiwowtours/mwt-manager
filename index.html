@@ -138,14 +138,14 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div class="metrics" style="margin-top:-4px;">
     <div class="metric"><div class="metric-label">Total received</div><div class="metric-value green" id="d-received">$0</div></div>
     <div class="metric"><div class="metric-label">Outstanding</div><div class="metric-value amber" id="d-outstanding">$0</div></div>
-    <div class="metric"><div class="metric-label">Tours unpaid</div><div class="metric-value amber" id="d-unpaid">0</div></div>
+    <div class="metric"><div class="metric-label">Bookings unpaid</div><div class="metric-value amber" id="d-unpaid">0</div></div>
     <div class="metric"><div class="metric-label">Vendor payments</div><div class="metric-value" id="d-venpay">0</div></div>
   </div>
   <div class="card"><div class="card-title">Revenue by channel (net of commission)</div><div class="channel-grid" id="channel-grid"></div>
 <div class="section-header" style="margin-top:28px;"><div class="section-title">Monthly Attendance</div><div style="font-size:12px;color:var(--text3);">Total guests per month · 2026</div></div>
 <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 16px 10px;overflow:hidden;"><canvas id="attendance-chart" height="180" style="width:100%;display:block;"></canvas></div></div>
   <div class="card" style="padding:0;overflow:hidden;">
-    <div style="padding:1.25rem 1.25rem .75rem;border-bottom:1px solid var(--border);font-size:14px;font-weight:600;">Recent tours</div>
+    <div style="padding:1.25rem 1.25rem .75rem;border-bottom:1px solid var(--border);font-size:14px;font-weight:600;">Recent bookings</div>
     <div class="table-wrap" id="recent-table"></div>
   </div>
 </div>
@@ -154,7 +154,7 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div class="card">
     <div class="form-grid g2">
       <div class="field"><label>Tour</label><select id="f-product" onchange="calcTour()"><option value="Miami Wow Tour">Miami Wow Tour</option><option value="Little Havana After Dark">Little Havana After Dark</option></select></div>
-      <div class="field"><label>Date</label><input type="date" id="f-date"></div>
+      <div class="field"><label>Date</label><input type="date" id="f-date" onchange="calcTour()"></div>
     </div>
     <div class="form-grid g2">
       <div class="field"><label>Tour type</label><select id="f-type" onchange="calcTour()"><option value="regular">Regular tour</option><option value="private">Private tour ($500 flat)</option></select></div>
@@ -175,6 +175,7 @@ tfoot td{background:var(--bg);font-weight:600;}
     </div>
     <div style="font-size:12px;color:var(--text3);margin:-4px 0 12px;">Leave blank for standard pricing. Use these only for bookings made at a different (e.g. old) price.</div>
     <div class="field" style="margin-bottom:12px;"><label>Notes (optional)</label><input type="text" id="f-notes" placeholder="e.g. great group..."></div>
+    <div id="f-shared" style="display:none;background:var(--teal-l);border-radius:var(--rs);padding:12px 14px;font-size:13px;margin:12px 0;"></div>
     <div class="calc-box">
       <div class="calc-label">Breakdown</div>
       <div class="calc-row"><span>Gross revenue</span><span class="mono" id="c-gross">$0.00</span></div>
@@ -186,7 +187,7 @@ tfoot td{background:var(--bg);font-weight:600;}
       <div class="calc-row"><span>Other expenses</span><span class="mono" style="color:var(--red);" id="c-exp">$0.00</span></div>
       <div class="calc-row total"><span>Net profit</span><span class="mono" id="c-profit">$0.00</span></div>
     </div>
-    <div style="display:flex;gap:10px;margin-top:4px;"><button class="btn-primary" onclick="logTour()">Save tour</button><button class="btn-secondary" onclick="clearForm()">Clear</button></div>
+    <div style="display:flex;gap:10px;margin-top:4px;flex-wrap:wrap;"><button class="btn-primary" onclick="logTour()">Save tour</button><button class="btn-secondary" onclick="logTour(true)">Save and add another booking</button><button class="btn-secondary" onclick="clearForm()">Clear</button></div>
   </div>
 </div>
 <div id="view-tours" class="view">
@@ -292,10 +293,10 @@ tfoot td{background:var(--bg);font-weight:600;}
 </div>
 <div id="edit-modal-bg" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:300;overflow-y:auto;">
   <div style="background:var(--surface);border-radius:var(--r);padding:1.5rem;width:90%;max-width:480px;margin:2rem auto;">
-    <div style="font-size:17px;font-weight:600;margin-bottom:1.25rem;">Edit tour</div>
+    <div style="font-size:17px;font-weight:600;margin-bottom:1.25rem;">Edit booking</div>
     <div class="field" style="margin-bottom:12px;"><label>Tour product</label><select id="em-product" onchange="previewEdit()"><option value="Miami Wow Tour">Miami Wow Tour</option><option value="Little Havana After Dark">Little Havana After Dark</option></select></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
-      <div class="field"><label>Date</label><input type="date" id="em-date"></div>
+      <div class="field"><label>Date</label><input type="date" id="em-date" onchange="previewEdit()"></div>
       <div class="field"><label>Tour type</label><select id="em-type" onchange="previewEdit()"><option value="regular">Regular tour</option><option value="private">Private tour ($500)</option></select></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
@@ -316,9 +317,10 @@ tfoot td{background:var(--bg);font-weight:600;}
       <div class="field"><label>Notes</label><input type="text" id="em-notes" placeholder="optional"></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
-      <div class="field"><label>Guide pay override ($)</label><input type="number" id="em-guidepay" min="0" value="" oninput="previewEdit()" placeholder="Auto — leave blank" step="0.01"></div>
-      <div style="display:flex;align-items:flex-end;padding-bottom:2px;"><div style="font-size:12px;color:var(--text3);line-height:1.4;">Leave blank for auto-calc based on guest count.</div></div>
+      <div class="field"><label>Guide pay for whole tour ($)</label><input type="number" id="em-guidepay" min="0" value="" oninput="previewEdit()" placeholder="Auto — leave blank" step="0.01"></div>
+      <div style="display:flex;align-items:flex-end;padding-bottom:2px;"><div style="font-size:12px;color:var(--text3);line-height:1.4;">Leave blank for auto-calc based on the combined guest count.</div></div>
     </div>
+    <div id="em-shared" style="display:none;background:var(--teal-l);border-radius:var(--rs);padding:12px 14px;font-size:13px;margin:12px 0;"></div>
     <div class="calc-box" style="margin-bottom:1rem;">
       <div class="calc-label">Recalculated breakdown</div>
       <div class="calc-row"><span>Gross revenue</span><span class="mono" id="em-gross">$0.00</span></div>
@@ -349,7 +351,7 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div style="color:#fff;font-size:16px;font-weight:500;" id="loading-msg">Loading...</div>
   <div style="width:40px;height:40px;border:3px solid rgba(255,255,255,0.2);border-top-color:#4dd9a8;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
 </div>
-<script src="https://miamiwowtours.github.io/mwt-manager/app.js"></script>
+<script src="https://miamiwowtours.github.io/mwt-manager/app.js?v=3"></script>
 
 
 <script>
@@ -363,7 +365,7 @@ tfoot td{background:var(--bg);font-weight:600;}
     canvas.style.width=W+'px';canvas.style.height=H+'px';
     var ctx=canvas.getContext('2d');
     var mp=[0,0,0,0,0,0,0,0,0,0,0,0],mt=[0,0,0,0,0,0,0,0,0,0,0,0];
-    if(typeof tours!=='undefined')tours.forEach(function(t){var mo=new Date(t.date+'T00:00:00').getMonth();mp[mo]+=(t.pax||t.totalPax||0);mt[mo]++;});
+    if(typeof tours!=='undefined')tours.forEach(function(t){var mo=new Date(t.date+'T00:00:00').getMonth();mp[mo]+=(t.pax||t.totalPax||0);});if(typeof tours!=='undefined')mt=mt.map(function(_,mo){return countTours(tours.filter(function(t){return fmtM(t.date)===mo;}));});
     var mx=Math.max.apply(null,mp)||1;
     var pL=8,pR=8,pT=18,pB=24,cW=W-pL-pR,cH=H-pT-pB;
     var gap=Math.floor(cW/12),bW=Math.max(8,Math.floor(gap*0.65));

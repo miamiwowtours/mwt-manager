@@ -93,6 +93,74 @@ function logout() {
   document.getElementById('login-screen').style.display='flex';
 }
 
+// ── ONE TOUR, SEVERAL BOOKINGS ──
+// Regular bookings with the same date, tour product and guide are one tour.
+// The guide is paid once, on the combined guest count. The whole amount is
+// stored on the tour's first booking and $0 on the others, so every total
+// that adds up guidePay stays correct. A private tour is always its own tour.
+function round2(n){return Math.round(n*100)/100;}
+function tourKey(t){return t.type==='private'?'private|'+t.id:[t.date,t.product||'Miami Wow Tour',t.guide].join('|');}
+function guideRate(guide,type,pax){
+  if(type==='private')return 80;
+  if(guide==='Noel')return pax>3?100:75;
+  return pax>3?75:60;
+}
+function tourMembers(key,exceptId){return tours.filter(function(t){return t.id!==exceptId&&tourKey(t)===key;}).sort(function(a,b){return a.id-b.id;});}
+function sumPax(list){return list.reduce(function(s,t){return s+getPax(t);},0);}
+function autoTourPay(list){return guideRate(list[0].guide,list[0].type,sumPax(list));}
+function countTours(list){var k={};list.forEach(function(t){k[tourKey(t)]=1;});return Object.keys(k).length;}
+// total: what the guide is paid now. perBooking: logged the old way, one
+// payment per booking. custom: an amount somebody typed in by hand.
+function tourPayState(list){
+  var total=round2(list.reduce(function(s,t){return s+(t.guidePay||0);},0));
+  var auto=autoTourPay(list);
+  var separate=list.reduce(function(s,t){return s+guideRate(t.guide,t.type,getPax(t));},0);
+  var isAuto=Math.abs(total-auto)<0.01, isSep=!isAuto&&list.length>1&&Math.abs(total-separate)<0.01;
+  return {total:total,auto:auto,perBooking:isSep,custom:!isAuto&&!isSep};
+}
+function payAfterChange(state,list){return state&&state.custom?state.total:autoTourPay(list);}
+// Puts the tour's pay on its first booking. Returns the bookings that changed.
+function settleTour(list,total){
+  var changed=[];
+  list.slice().sort(function(a,b){return a.id-b.id;}).forEach(function(t,i){
+    var pay=i===0?round2(total):0;
+    if(Math.abs((t.guidePay||0)-pay)<0.001)return;
+    t.guidePay=pay;
+    t.profit=round2(t.gross-t.comm-(t.fhFlat||0)-(t.fhProc||0)-pay-(t.drinks||0)-(t.otherExp||0));
+    changed.push(t);
+  });
+  return changed;
+}
+function saveBookings(list){
+  var seen={},rows=[];
+  list.forEach(function(t){if(!seen[t.id]){seen[t.id]=1;rows.push(tourToRow(t));}});
+  if(!rows.length)return;
+  saveQueue=saveQueue.then(function(){return sbFetch('POST','tours',rows,'?on_conflict=id');}).then(function(ok){
+    if(!ok)toast('Could not save online. Check your connection, then reload before continuing.',true);
+  });
+}
+var saveQueue=Promise.resolve();
+// One line per tour instead of one per booking (pay report).
+function groupTours(list){
+  var by={},order=[];
+  list.forEach(function(t){var k=tourKey(t);if(!by[k]){by[k]=[];order.push(k);}by[k].push(t);});
+  return order.map(function(k){
+    var b=by[k].sort(function(x,y){return x.id-y.id;}),add=function(f){return round2(b.reduce(function(s,t){return s+(t[f]||0);},0));};
+    return {date:b[0].date,type:b[0].type,guide:b[0].guide,product:b[0].product,bookings:b.length,
+      channels:b.map(function(t){return t.channel;}),pax:sumPax(b),guidePay:add('guidePay'),drinks:add('drinks'),otherExp:add('otherExp'),
+      notes:b.map(function(t){return t.notes;}).filter(Boolean).join('; '),state:tourPayState(b)};
+  });
+}
+function plural(n,w){return n+' '+w+(n!==1?'s':'');}
+function localToday(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function tourPanel(el,mates,all,total,custom){
+  if(!mates.length){el.style.display='none';return;}
+  var html='<div style="font-weight:600;margin-bottom:6px;">Same tour: '+plural(all.length,'booking')+', '+plural(sumPax(all),'guest')+' combined</div>';
+  mates.forEach(function(t){html+='<div style="padding:2px 0;">'+badge(t.channel)+' '+plural(getPax(t),'guest')+'</div>';});
+  html+='<div style="margin-top:6px;">'+all[0].guide+' is paid once for this tour: <strong class="mono">$'+total.toFixed(2)+'</strong>'+(custom?' (amount set by hand)':'')+'</div>';
+  el.innerHTML=html;el.style.display='block';
+}
+
 function calcTourData(adults, children, infants, guide, channel, type, otherExp, product, adultOverride, childOverride) {
   var tour = priceFor(product, channel);
   var ap = (adultOverride != null && !isNaN(adultOverride) && adultOverride >= 0) ? adultOverride : tour.adultPrice;
@@ -103,10 +171,7 @@ function calcTourData(adults, children, infants, guide, channel, type, otherExp,
   var fhFlat = channel === 'Fareharbor' ? FH_FLAT : 0;
   var vendorNet = Math.round((gross - comm - fhFlat) * 100) / 100;
   var fhProc = Math.round(gross * FH_PROC * 100) / 100;
-  var guidePay;
-  if (type === 'private') { guidePay = 80; }
-  else if (guide === 'Noel') { guidePay = pax > 3 ? 100 : 75; }
-  else { guidePay = pax > 3 ? 75 : 60; }
+  var guidePay = guideRate(guide, type, pax);
   var drinks = product === 'Miami Wow Tour' ? Math.round(pax * DRINK * 100) / 100 : 0;
   var exp = parseFloat(otherExp) || 0;
   var profit = Math.round((gross - comm - fhFlat - fhProc - guidePay - drinks - exp) * 100) / 100;
@@ -130,12 +195,17 @@ function calcTour() {
   document.getElementById('f-adult-override').placeholder=tour.adultPrice;
   document.getElementById('f-child-override').placeholder=tour.childPrice;
   var d=calcTourData(adults,children,infants,guide,channel,type,exp,product,aOv,cOv);
+  var draft={id:Infinity,date:document.getElementById('f-date').value,product:product,guide:guide,type:type,pax:d.pax,guidePay:0};
+  var mates=type==='private'?[]:tourMembers(tourKey(draft));
+  var all=mates.concat(draft),state=mates.length?tourPayState(mates):null,tourPay=payAfterChange(state,all);
+  tourPanel(document.getElementById('f-shared'),mates,all,tourPay,!!(state&&state.custom));
+  if(mates.length){d.profit=round2(d.profit+d.guidePay);d.guidePay=0;}
   document.getElementById('c-gross').textContent='$'+d.gross.toFixed(2);
   document.getElementById('c-comm').textContent='-$'+d.comm.toFixed(2)+' ('+Math.round(CHANNELS[channel].rate*100)+'%)';
   document.getElementById('c-fhproc').textContent='-$'+d.fhProc.toFixed(2);
   document.getElementById('c-fhflat-row').style.display=channel==='Fareharbor'?'flex':'none';
   document.getElementById('c-fhproc-row').style.display=channel==='Fareharbor'?'none':'flex';
-  document.getElementById('c-guide').textContent='-$'+d.guidePay.toFixed(2);
+  document.getElementById('c-guide').textContent=mates.length?'$0.00 (already on this tour)':'-$'+d.guidePay.toFixed(2);
   document.getElementById('c-drinks-row').style.display=product==='Miami Wow Tour'?'flex':'none';
   document.getElementById('c-drinks').textContent='-$'+d.drinks.toFixed(2)+' ('+d.pax+' x $1)';
   document.getElementById('c-exp').textContent=exp>0?'-$'+exp.toFixed(2):'$0.00';
@@ -144,7 +214,7 @@ function calcTour() {
   pel.style.color=d.profit>=0?'var(--teal)':'var(--red)';
 }
 
-function logTour() {
+function logTour(addAnother) {
   var date=document.getElementById('f-date').value;
   if (!date){toast('Please select a date.',true);return;}
   var adults=parseInt(document.getElementById('f-adults').value)||0;
@@ -161,12 +231,24 @@ function logTour() {
   var cOv=parseFloat(document.getElementById('f-child-override').value);
   var d=calcTourData(adults,children,infants,guide,channel,type,exp,product,aOv,cOv);
   var t={id:Date.now(),date:date,adults:adults,children:children,infants:infants,guide:guide,channel:channel,type:type,otherExp:exp,notes:notes,product:product,gross:d.gross,comm:d.comm,fhProc:d.fhProc,fhFlat:d.fhFlat,vendorNet:d.vendorNet,guidePay:d.guidePay,drinks:d.drinks,profit:d.profit,pax:d.pax};
-  tours.push(t); saveTours(); saveTour(t);
-  toast('Tour saved!'); clearForm(); showView('dashboard');
+  var mates=tourMembers(tourKey(t)),state=mates.length?tourPayState(mates):null,all=mates.concat(t);
+  tours.push(t);
+  var changed=settleTour(all,payAfterChange(state,all));
+  saveTours(); saveBookings([t].concat(changed));
+  if(addAnother){
+    clearForm();
+    document.getElementById('f-date').value=date;
+    document.getElementById('f-product').value=product;
+    document.getElementById('f-guide').value=guide;
+    calcTour();
+    toast('Booking saved! Add the next one for this tour.');
+    return;
+  }
+  toast(all.length>1?'Booking added to '+guide+"'s tour!":'Tour saved!'); clearForm(); showView('dashboard');
 }
 
 function clearForm() {
-  var today=new Date().toISOString().split('T')[0];
+  var today=localToday();
   document.getElementById('f-date').value=today;
   document.getElementById('f-product').value='Miami Wow Tour';
   document.getElementById('f-adults').value=0;
@@ -181,11 +263,15 @@ function clearForm() {
 }
 
 function deleteTour(id) {
-  if (!confirm('Delete this tour? This cannot be undone.')) return;
+  if (!confirm('Delete this booking? This cannot be undone.')) return;
+  var gone=tours.find(function(t){return t.id===id;});
+  var before=gone?tourMembers(tourKey(gone)):[],state=before.length?tourPayState(before):null;
   tours=tours.filter(function(t){return t.id!==id;});
+  var rest=before.filter(function(t){return t.id!==id;});
+  if(rest.length)saveBookings(settleTour(rest,payAfterChange(state,rest)));
   saveTours(); deleteTourDB(id);
   renderTours(); renderDashboard(); renderGuides();
-  toast('Tour deleted.');
+  toast('Booking deleted.');
 }
 
 async function saveTour(t){await sbFetch('POST','tours',tourToRow(t),'?on_conflict=id');}
@@ -203,7 +289,7 @@ function hideLoading(){var el=document.getElementById('loading-overlay');if(el)e
 
 async function loadAll() {
   showLoading('Loading your data...');
-  var today=new Date().toISOString().split('T')[0];
+  var today=localToday();
   document.getElementById('f-date').value=today;
   document.getElementById('vp-date').value=today;
   document.getElementById('exp-date').value=today;
@@ -262,7 +348,7 @@ function renderDashboard() {
   });
   var expF=m==='all'?expenses:expenses.filter(function(e){return fmtM(e.date)===parseInt(m);});
   profit=Math.round((profit-expF.reduce(function(s,e){return s+e.amount;},0))*100)/100;
-  document.getElementById('d-tours').textContent=data.length;
+  document.getElementById('d-tours').textContent=countTours(data);
   document.getElementById('d-guests').textContent=guests;
   document.getElementById('d-gross').textContent='$'+gross.toFixed(2);
   var pel=document.getElementById('d-profit');
@@ -280,7 +366,7 @@ function renderDashboard() {
   var chs={};
   data.forEach(function(t){if(!chs[t.channel])chs[t.channel]={net:0,count:0};chs[t.channel].net+=t.gross-t.comm;chs[t.channel].count++;});
   var cgHtml='';
-  Object.keys(CHANNELS).forEach(function(c){var v=chs[c];cgHtml+='<div class="ch-card"><div class="ch-name">'+CHANNELS[c].label+'</div><div class="ch-val">'+(v?'$'+v.net.toFixed(2):'&mdash;')+'</div><div class="ch-count">'+(v?v.count+' tour'+(v.count!==1?'s':''):'No tours')+'</div></div>';});
+  Object.keys(CHANNELS).forEach(function(c){var v=chs[c];cgHtml+='<div class="ch-card"><div class="ch-name">'+CHANNELS[c].label+'</div><div class="ch-val">'+(v?'$'+v.net.toFixed(2):'&mdash;')+'</div><div class="ch-count">'+(v?plural(v.count,'booking'):'No tours')+'</div></div>';});
   document.getElementById('channel-grid').innerHTML=cgHtml;
   var last5=data.slice().sort(function(a,b){return new Date(b.date)-new Date(a.date);}).slice(0,5);
   if(last5.length===0){document.getElementById('recent-table').innerHTML='<div class="empty">No tours yet.</div>';renderAttendanceChart();return;}
@@ -311,6 +397,7 @@ function renderAttendanceChart() {
     monthPax[mo]   += getPax(t);
     monthTours[mo] += 1;
   });
+  monthTours = monthTours.map(function(_, mo) { return countTours(tours.filter(function(t) { return fmtM(t.date) === mo; })); });
   var maxPax = Math.max.apply(null, monthPax) || 1;
 
   var padL = 44, padR = 12, padT = 18, padB = 24;
@@ -400,6 +487,11 @@ function renderAttendanceChart() {
   var _orig=window.hideLoading;window.hideLoading=function(){if(_orig)_orig();setTimeout(attach,200);};
 })();
 
+function guidePayCell(t,n){
+  var note=function(x){return '<div style="font-size:11px;color:var(--text3);font-family:DM Sans,sans-serif;white-space:nowrap;">'+x+'</div>';};
+  if(n>1&&!t.guidePay)return '&mdash;'+note('same tour');
+  return '-$'+t.guidePay.toFixed(2)+(n>1?note(n+' bookings'):'');
+}
 function renderTours(){
   var usedMonths=[];
   tours.forEach(function(t){var m=fmtM(t.date);if(usedMonths.indexOf(m)===-1)usedMonths.push(m);});
@@ -407,14 +499,15 @@ function renderTours(){
   var mfHtml='<button class="mbtn '+(filterMonth==='all'?'active':'')+' " onclick="setFilter(\'all\')">All</button>';
   usedMonths.forEach(function(m){mfHtml+='<button class="mbtn '+(filterMonth==m?'active':'')+' " onclick="setFilter('+m+')">'+FULLMONTHS[m]+'</button>';});
   document.getElementById('month-filters').innerHTML=mfHtml;
-  var data=filteredTours().slice().sort(function(a,b){return new Date(b.date)-new Date(a.date);});
+  var data=filteredTours().slice().sort(function(a,b){return new Date(b.date)-new Date(a.date)||(tourKey(a)<tourKey(b)?-1:tourKey(a)>tourKey(b)?1:a.id-b.id);});
+  var perTour={};tours.forEach(function(t){var k=tourKey(t);perTour[k]=(perTour[k]||0)+1;});
   if(data.length===0){document.getElementById('tours-table').innerHTML='<div class="empty">No tours found.</div>';return;}
   var html='<table><thead><tr><th>Date</th><th>Tour</th><th>Type</th><th>Guide</th><th>Adults</th><th>Kids</th><th>U7</th><th>Channel</th><th>Gross</th><th>Comm</th><th>FH</th><th>Guide pay</th><th>Drinks</th><th>Other</th><th>Profit</th><th>Notes</th><th></th></tr></thead><tbody>';
   data.forEach(function(t){
     var product=t.product||'Miami Wow Tour';
     var pb=product==='Little Havana After Dark'?'<span class="badge b-purple" style="font-size:10px;">LH After Dark</span>':'<span class="badge b-teal" style="font-size:10px;">MWT</span>';
     var tp=Math.round((t.gross-t.comm-(t.fhFlat||0)-(t.fhProc||0)-t.guidePay-(t.drinks||0)-(t.otherExp||0))*100)/100;
-    html+='<tr><td style="white-space:nowrap;">'+fmt(t.date)+'</td><td>'+pb+'</td><td>'+typeBadge(t.type)+'</td><td style="font-weight:600;">'+t.guide+'</td><td>'+t.adults+'</td><td>'+t.children+'</td><td>'+t.infants+'</td><td>'+badge(t.channel)+'</td><td class="mono">$'+t.gross.toFixed(2)+'</td><td class="mono" style="color:var(--red);">-$'+t.comm.toFixed(2)+'</td><td class="mono" style="color:var(--red);">-$'+(t.fhProc||0).toFixed(2)+'</td><td class="mono" style="color:var(--red);">-$'+t.guidePay.toFixed(2)+'</td><td class="mono" style="color:var(--amber);">'+((t.drinks||0)>0?'-$'+(t.drinks||0).toFixed(2):'&mdash;')+'</td><td class="mono" style="color:var(--red);">'+(t.otherExp>0?'-$'+t.otherExp.toFixed(2):'&mdash;')+'</td><td class="'+(tp>=0?'pos':'neg')+'">$'+tp.toFixed(2)+'</td><td style="color:var(--text3);font-size:12px;">'+(t.notes||'&mdash;')+'</td><td style="white-space:nowrap;"><button class="btn-secondary btn-sm" onclick="openEditModal('+t.id+')" style="margin-right:4px;">Edit</button><button class="btn-danger" onclick="deleteTour('+t.id+')">Delete</button></td></tr>';
+    html+='<tr><td style="white-space:nowrap;">'+fmt(t.date)+'</td><td>'+pb+'</td><td>'+typeBadge(t.type)+'</td><td style="font-weight:600;">'+t.guide+'</td><td>'+t.adults+'</td><td>'+t.children+'</td><td>'+t.infants+'</td><td>'+badge(t.channel)+'</td><td class="mono">$'+t.gross.toFixed(2)+'</td><td class="mono" style="color:var(--red);">-$'+t.comm.toFixed(2)+'</td><td class="mono" style="color:var(--red);">-$'+(t.fhProc||0).toFixed(2)+'</td><td class="mono" style="color:var(--red);">'+guidePayCell(t,perTour[tourKey(t)])+'</td><td class="mono" style="color:var(--amber);">'+((t.drinks||0)>0?'-$'+(t.drinks||0).toFixed(2):'&mdash;')+'</td><td class="mono" style="color:var(--red);">'+(t.otherExp>0?'-$'+t.otherExp.toFixed(2):'&mdash;')+'</td><td class="'+(tp>=0?'pos':'neg')+'">$'+tp.toFixed(2)+'</td><td style="color:var(--text3);font-size:12px;">'+(t.notes||'&mdash;')+'</td><td style="white-space:nowrap;"><button class="btn-secondary btn-sm" onclick="openEditModal('+t.id+')" style="margin-right:4px;">Edit</button><button class="btn-danger" onclick="deleteTour('+t.id+')">Delete</button></td></tr>';
   });
   html+='</tbody></table>';
   document.getElementById('tours-table').innerHTML=html;
@@ -424,7 +517,8 @@ function setFilter(m){filterMonth=m;renderTours();}
 
 function renderGuides(){
   var g={};
-  tours.forEach(function(t){if(!g[t.guide])g[t.guide]={tours:0,guests:0,pay:0,gross:0,net:0,profit:0};g[t.guide].tours++;g[t.guide].guests+=getPax(t);g[t.guide].pay+=t.guidePay;g[t.guide].gross+=t.gross;g[t.guide].net+=(t.gross-t.comm);g[t.guide].profit+=t.profit;});
+  tours.forEach(function(t){if(!g[t.guide])g[t.guide]={tours:0,guests:0,pay:0,gross:0,net:0,profit:0};g[t.guide].guests+=getPax(t);g[t.guide].pay+=t.guidePay;g[t.guide].gross+=t.gross;g[t.guide].net+=(t.gross-t.comm);g[t.guide].profit+=t.profit;});
+  Object.keys(g).forEach(function(n){g[n].tours=countTours(tours.filter(function(t){return t.guide===n;}));});
   if(Object.keys(g).length===0){document.getElementById('guides-table').innerHTML='<div class="empty">No tours yet.</div>';return;}
   var html='<table><thead><tr><th>Guide</th><th>Tours</th><th>Guests</th><th>Avg pax</th><th>Total pay</th><th>Gross rev</th><th>Net rev</th><th>Profit</th></tr></thead><tbody>';
   var entries=Object.keys(g).map(function(k){return[k,g[k]];});
@@ -434,9 +528,9 @@ function renderGuides(){
   document.getElementById('guides-table').innerHTML=html;
 }
 
-function renderPayReport(){var m=document.getElementById('pr-month').value;var sg=document.getElementById('pr-guide').value;var data=tours.filter(function(t){return(m==='all'||fmtM(t.date)===parseInt(m))&&(sg==='all'||t.guide===sg);}).sort(function(a,b){return new Date(b.date)-new Date(a.date);});var totPay=data.reduce(function(s,t){return s+t.guidePay;},0);var totDrinks=data.reduce(function(s,t){return s+(t.drinks||0);},0);var totOther=data.reduce(function(s,t){return s+(t.otherExp||0);},0);document.getElementById('pr-summary').innerHTML='<div class="metric"><div class="metric-label">Tours worked</div><div class="metric-value">'+data.length+'</div></div><div class="metric"><div class="metric-label">Total tour pay</div><div class="metric-value green">$'+totPay.toFixed(2)+'</div></div><div class="metric"><div class="metric-label">Total reimbursements</div><div class="metric-value amber">$'+(totDrinks+totOther).toFixed(2)+'</div></div>';if(data.length===0){document.getElementById('pr-content').innerHTML='<div class="card"><div class="empty">No tours found.</div></div>';return;}var byGuide={};data.forEach(function(t){if(!byGuide[t.guide])byGuide[t.guide]=[];byGuide[t.guide].push(t);});var html='';Object.keys(byGuide).sort().forEach(function(guide){var gt=byGuide[guide];var gPay=gt.reduce(function(s,t){return s+t.guidePay;},0);var gDrinks=gt.reduce(function(s,t){return s+(t.drinks||0);},0);var gOther=gt.reduce(function(s,t){return s+(t.otherExp||0);},0);var gReimb=gDrinks+gOther,gTotal=gPay+gReimb;var period=m==='all'?'Full year 2026':FULLMONTHS[parseInt(m)];html+='<div class="card" style="margin-bottom:1.25rem;"><div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:1rem;flex-wrap:wrap;gap:12px;"><div><div style="font-size:18px;font-weight:600;">'+guide+'</div><div style="font-size:12px;color:var(--text3);">'+gt.length+' tour'+(gt.length!==1?'s':'')+' &bull; '+period+'</div></div><div style="display:flex;gap:20px;text-align:right;flex-wrap:wrap;"><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Tour pay</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;color:var(--teal);">$'+gPay.toFixed(2)+'</div></div><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Drinks</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;color:var(--amber);">$'+gDrinks.toFixed(2)+'</div></div><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Other reimb.</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;color:var(--amber);">$'+gOther.toFixed(2)+'</div></div><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Total owed</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;">$'+gTotal.toFixed(2)+'</div></div></div></div>';html+='<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Channel</th><th>Guests</th><th>Tour pay</th><th>Drinks</th><th>Other</th><th>Total</th><th>Notes</th></tr></thead><tbody>';gt.forEach(function(t){var dr=t.drinks||0,oe=t.otherExp||0,tot=t.guidePay+dr+oe;html+='<tr><td style="white-space:nowrap;">'+fmt(t.date)+'</td><td>'+typeBadge(t.type)+'</td><td>'+badge(t.channel)+'</td><td>'+getPax(t)+' pax</td><td class="mono pos">$'+t.guidePay.toFixed(2)+'</td><td class="mono" style="color:var(--amber);">$'+dr.toFixed(2)+'</td><td class="mono" style="color:var(--amber);">'+(oe>0?'$'+oe.toFixed(2):'&mdash;')+'</td><td class="mono" style="font-weight:600;">$'+tot.toFixed(2)+'</td><td style="color:var(--text3);font-size:12px;">'+(t.notes||'&mdash;')+'</td></tr>';});html+='</tbody><tfoot><tr><td colspan="4" style="padding:12px;font-weight:600;">Total</td><td class="mono pos" style="padding:12px;font-weight:600;">$'+gPay.toFixed(2)+'</td><td class="mono" style="color:var(--amber);padding:12px;font-weight:600;">$'+gDrinks.toFixed(2)+'</td><td class="mono" style="color:var(--amber);padding:12px;font-weight:600;">$'+gOther.toFixed(2)+'</td><td class="mono" style="font-weight:700;padding:12px;font-size:14px;">$'+gTotal.toFixed(2)+'</td><td></td></tr></tfoot></table></div>';html+='<div style="margin-top:1rem;padding:12px 16px;background:var(--bg);border-radius:var(--rs);border:1px solid var(--border);display:flex;gap:24px;flex-wrap:wrap;"><div style="font-size:12px;color:var(--text2);"><strong>For 1099:</strong> Tour pay = <span class="mono" style="color:var(--teal);font-weight:600;">$'+gPay.toFixed(2)+'</span></div><div style="font-size:12px;color:var(--text2);"><strong>Reimbursements</strong> (not taxable) = <span class="mono" style="color:var(--amber);font-weight:600;">$'+gReimb.toFixed(2)+'</span></div></div></div>';});document.getElementById('pr-content').innerHTML=html;}
+function renderPayReport(){var m=document.getElementById('pr-month').value;var sg=document.getElementById('pr-guide').value;var data=groupTours(tours.filter(function(t){return(m==='all'||fmtM(t.date)===parseInt(m))&&(sg==='all'||t.guide===sg);}));data.sort(function(a,b){return new Date(b.date)-new Date(a.date);});var totPay=data.reduce(function(s,t){return s+t.guidePay;},0);var totDrinks=data.reduce(function(s,t){return s+(t.drinks||0);},0);var totOther=data.reduce(function(s,t){return s+(t.otherExp||0);},0);document.getElementById('pr-summary').innerHTML='<div class="metric"><div class="metric-label">Tours worked</div><div class="metric-value">'+data.length+'</div></div><div class="metric"><div class="metric-label">Total tour pay</div><div class="metric-value green">$'+totPay.toFixed(2)+'</div></div><div class="metric"><div class="metric-label">Total reimbursements</div><div class="metric-value amber">$'+(totDrinks+totOther).toFixed(2)+'</div></div>';if(data.length===0){document.getElementById('pr-content').innerHTML='<div class="card"><div class="empty">No tours found.</div></div>';return;}var byGuide={};data.forEach(function(t){if(!byGuide[t.guide])byGuide[t.guide]=[];byGuide[t.guide].push(t);});var html='';Object.keys(byGuide).sort().forEach(function(guide){var gt=byGuide[guide];var gPay=gt.reduce(function(s,t){return s+t.guidePay;},0);var gDrinks=gt.reduce(function(s,t){return s+(t.drinks||0);},0);var gOther=gt.reduce(function(s,t){return s+(t.otherExp||0);},0);var gReimb=gDrinks+gOther,gTotal=gPay+gReimb;var period=m==='all'?'Full year 2026':FULLMONTHS[parseInt(m)];html+='<div class="card" style="margin-bottom:1.25rem;"><div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:1rem;flex-wrap:wrap;gap:12px;"><div><div style="font-size:18px;font-weight:600;">'+guide+'</div><div style="font-size:12px;color:var(--text3);">'+gt.length+' tour'+(gt.length!==1?'s':'')+' &bull; '+period+'</div></div><div style="display:flex;gap:20px;text-align:right;flex-wrap:wrap;"><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Tour pay</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;color:var(--teal);">$'+gPay.toFixed(2)+'</div></div><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Drinks</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;color:var(--amber);">$'+gDrinks.toFixed(2)+'</div></div><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Other reimb.</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;color:var(--amber);">$'+gOther.toFixed(2)+'</div></div><div><div style="font-size:11px;color:var(--text3);text-transform:uppercase;font-weight:600;">Total owed</div><div style="font-size:18px;font-weight:600;font-family:DM Mono,monospace;">$'+gTotal.toFixed(2)+'</div></div></div></div>';html+='<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Channel</th><th>Guests</th><th>Tour pay</th><th>Drinks</th><th>Other</th><th>Total</th><th>Notes</th></tr></thead><tbody>';gt.forEach(function(t){var dr=t.drinks||0,oe=t.otherExp||0,tot=t.guidePay+dr+oe;html+='<tr><td style="white-space:nowrap;">'+fmt(t.date)+'</td><td>'+typeBadge(t.type)+'</td><td>'+t.channels.map(badge).join(' ')+'</td><td>'+getPax(t)+' pax</td><td class="mono pos">$'+t.guidePay.toFixed(2)+(t.state.perBooking?'<div style="font-size:11px;color:var(--amber);font-family:DM Sans,sans-serif;font-weight:400;">Paid per booking. One-tour rate: $'+t.state.auto.toFixed(2)+'</div>':'')+'</td><td class="mono" style="color:var(--amber);">$'+dr.toFixed(2)+'</td><td class="mono" style="color:var(--amber);">'+(oe>0?'$'+oe.toFixed(2):'&mdash;')+'</td><td class="mono" style="font-weight:600;">$'+tot.toFixed(2)+'</td><td style="color:var(--text3);font-size:12px;">'+(t.notes||'&mdash;')+'</td></tr>';});html+='</tbody><tfoot><tr><td colspan="4" style="padding:12px;font-weight:600;">Total</td><td class="mono pos" style="padding:12px;font-weight:600;">$'+gPay.toFixed(2)+'</td><td class="mono" style="color:var(--amber);padding:12px;font-weight:600;">$'+gDrinks.toFixed(2)+'</td><td class="mono" style="color:var(--amber);padding:12px;font-weight:600;">$'+gOther.toFixed(2)+'</td><td class="mono" style="font-weight:700;padding:12px;font-size:14px;">$'+gTotal.toFixed(2)+'</td><td></td></tr></tfoot></table></div>';html+='<div style="margin-top:1rem;padding:12px 16px;background:var(--bg);border-radius:var(--rs);border:1px solid var(--border);display:flex;gap:24px;flex-wrap:wrap;"><div style="font-size:12px;color:var(--text2);"><strong>For 1099:</strong> Tour pay = <span class="mono" style="color:var(--teal);font-weight:600;">$'+gPay.toFixed(2)+'</span></div><div style="font-size:12px;color:var(--text2);"><strong>Reimbursements</strong> (not taxable) = <span class="mono" style="color:var(--amber);font-weight:600;">$'+gReimb.toFixed(2)+'</span></div></div></div>';});document.getElementById('pr-content').innerHTML=html;}
 
-function exportPayCSV(){var m=document.getElementById('pr-month').value,sg=document.getElementById('pr-guide').value;var data=tours.filter(function(t){return(m==='all'||fmtM(t.date)===parseInt(m))&&(sg==='all'||t.guide===sg);}).sort(function(a,b){return new Date(a.date)-new Date(b.date);});var rows=[['Guide','Date','Type','Channel','Guests','Tour Pay','Drinks','Other','Total Reimb','Total Owed','Notes']];data.forEach(function(t){var dr=t.drinks||0,oe=t.otherExp||0;rows.push([t.guide,t.date,t.type,ch(t.channel).label,getPax(t),t.guidePay.toFixed(2),dr.toFixed(2),oe.toFixed(2),(dr+oe).toFixed(2),(t.guidePay+dr+oe).toFixed(2),t.notes||'']);});downloadCSV(rows,'MWT_PayReport.csv');}
+function exportPayCSV(){var m=document.getElementById('pr-month').value,sg=document.getElementById('pr-guide').value;var data=groupTours(tours.filter(function(t){return(m==='all'||fmtM(t.date)===parseInt(m))&&(sg==='all'||t.guide===sg);}));data.sort(function(a,b){return new Date(a.date)-new Date(b.date);});var rows=[['Guide','Date','Type','Channel','Guests','Tour Pay','Drinks','Other','Total Reimb','Total Owed','Notes']];data.forEach(function(t){var dr=t.drinks||0,oe=t.otherExp||0;rows.push([t.guide,t.date,t.type,t.channels.map(function(c){return ch(c).label;}).join(' + '),getPax(t),t.guidePay.toFixed(2),dr.toFixed(2),oe.toFixed(2),(dr+oe).toFixed(2),(t.guidePay+dr+oe).toFixed(2),t.notes||'']);});downloadCSV(rows,'MWT_PayReport.csv');}
 
 function openPayModal(id){var t=tours.find(function(t){return t.id===id;});if(!t)return;modalTourId=id;var vn=t.vendorNet>0?t.vendorNet:Math.round((t.gross-t.comm-(t.fhFlat||0))*100)/100;document.getElementById('modal-label').textContent=fmt(t.date)+' — '+ch(t.channel).label+' — Expected: $'+vn.toFixed(2);document.getElementById('modal-date').value=new Date().toISOString().split('T')[0];document.getElementById('modal-amount').value=vn.toFixed(2);document.getElementById('pay-modal-bg').style.display='flex';}
 function closeModal(){document.getElementById('pay-modal-bg').style.display='none';modalTourId=null;}
@@ -460,9 +554,33 @@ function importBackup(event){var file=event.target.files[0];if(!file)return;var 
 function renderReconcile(){var m=document.getElementById('rec-month').value;var paidTours=tours.filter(function(t){if(!t.paidDate)return false;if(m==='all')return true;return fmtM(t.paidDate)===parseInt(m);}).sort(function(a,b){return new Date(b.paidDate)-new Date(a.paidDate);});var totalDeposits=paidTours.reduce(function(s,t){return s+(t.paidAmount||0);},0);var totalExpected=paidTours.reduce(function(s,t){return s+(t.vendorNet>0?t.vendorNet:Math.round((t.gross-t.comm-(t.fhFlat||0))*100)/100);},0);var totalGross=paidTours.reduce(function(s,t){return s+t.gross;},0);var diff=Math.round((totalDeposits-totalExpected)*100)/100;document.getElementById('rec-summary-cards').innerHTML='<div class="metric"><div class="metric-label">Deposits recorded</div><div class="metric-value">'+paidTours.length+'</div></div><div class="metric"><div class="metric-label">Total gross sales</div><div class="metric-value">$'+totalGross.toFixed(2)+'</div></div><div class="metric"><div class="metric-label">Expected deposits</div><div class="metric-value green">$'+totalExpected.toFixed(2)+'</div></div><div class="metric"><div class="metric-label">Actual received</div><div class="metric-value '+(Math.abs(diff)===0?'green':'amber')+'">$'+totalDeposits.toFixed(2)+'</div></div>';if(paidTours.length===0){document.getElementById('rec-vendor-summary').innerHTML='<div class="empty">No paid tours found.</div>';document.getElementById('rec-detail').innerHTML='<div class="empty">No paid tours found.</div>';return;}var byVendor={};paidTours.forEach(function(t){var v=ch(t.channel).label;if(!byVendor[v])byVendor[v]={tours:0,gross:0,expected:0,received:0};var net=t.vendorNet>0?t.vendorNet:Math.round((t.gross-t.comm-(t.fhFlat||0))*100)/100;byVendor[v].tours++;byVendor[v].gross+=t.gross;byVendor[v].expected+=net;byVendor[v].received+=(t.paidAmount||0);});var vsHtml='<table><thead><tr><th>Vendor</th><th>Tours paid</th><th>Gross sales</th><th>Expected deposit</th><th>Actual received</th><th>Difference</th></tr></thead><tbody>';var grandGross=0,grandExp=0,grandRec=0;Object.keys(byVendor).sort().forEach(function(v){var d=byVendor[v],vdiff=Math.round((d.received-d.expected)*100)/100;grandGross+=d.gross;grandExp+=d.expected;grandRec+=d.received;vsHtml+='<tr><td style="font-weight:600;">'+v+'</td><td>'+d.tours+'</td><td class="mono">$'+d.gross.toFixed(2)+'</td><td class="mono pos">$'+d.expected.toFixed(2)+'</td><td class="mono">$'+d.received.toFixed(2)+'</td><td class="mono '+(Math.round(Math.abs(vdiff)*100)===0?'pos':'neg')+'">'+(vdiff>=0?'+':'')+vdiff.toFixed(2)+'</td></tr>';});var grandDiff=Math.round((grandRec-grandExp)*100)/100;vsHtml+='</tbody><tfoot><tr><td style="padding:12px;font-weight:600;">Total</td><td style="padding:12px;font-weight:600;">'+paidTours.length+'</td><td class="mono" style="padding:12px;font-weight:600;">$'+grandGross.toFixed(2)+'</td><td class="mono pos" style="padding:12px;font-weight:600;">$'+grandExp.toFixed(2)+'</td><td class="mono" style="padding:12px;font-weight:600;">$'+grandRec.toFixed(2)+'</td><td class="mono '+(Math.round(Math.abs(grandDiff)*100)===0?'pos':'neg')+'" style="padding:12px;font-weight:700;font-size:14px;">'+(grandDiff>=0?'+':'')+grandDiff.toFixed(2)+'</td></tr></tfoot></table>';document.getElementById('rec-vendor-summary').innerHTML=vsHtml;var detHtml='<table><thead><tr><th>Paid date</th><th>Tour date</th><th>Tour</th><th>Vendor</th><th>Guide</th><th>Guests</th><th>Gross</th><th>Comm</th><th>Expected</th><th>Received</th><th>Diff</th></tr></thead><tbody>';paidTours.forEach(function(t){var net=t.vendorNet>0?t.vendorNet:Math.round((t.gross-t.comm-(t.fhFlat||0))*100)/100;var rec=t.paidAmount||0,tdiff=Math.round((rec-net)*100)/100;var product=t.product||'Miami Wow Tour';var pb=product==='Little Havana After Dark'?'<span class="badge b-purple" style="font-size:10px;">LH</span>':'<span class="badge b-teal" style="font-size:10px;">MWT</span>';detHtml+='<tr><td style="white-space:nowrap;font-weight:600;">'+fmt(t.paidDate)+'</td><td style="white-space:nowrap;color:var(--text2);">'+fmt(t.date)+'</td><td>'+pb+'</td><td>'+badge(t.channel)+'</td><td>'+t.guide+'</td><td>'+getPax(t)+'</td><td class="mono">$'+t.gross.toFixed(2)+'</td><td class="mono" style="color:var(--red);">-$'+t.comm.toFixed(2)+'</td><td class="mono pos" style="font-weight:600;">$'+net.toFixed(2)+'</td><td class="mono">$'+rec.toFixed(2)+'</td><td class="mono '+(Math.round(Math.abs(tdiff)*100)===0?'pos':'neg')+'">'+(tdiff>=0?'+':'')+tdiff.toFixed(2)+'</td></tr>';});detHtml+='</tbody></table>';document.getElementById('rec-detail').innerHTML=detHtml;}
 function exportReconcileCSV(){var m=document.getElementById('rec-month').value;var paidTours=tours.filter(function(t){if(!t.paidDate)return false;if(m==='all')return true;return fmtM(t.paidDate)===parseInt(m);}).sort(function(a,b){return new Date(a.paidDate)-new Date(b.paidDate);});var rows=[['Paid Date','Tour Date','Product','Vendor','Guide','Guests','Gross','Commission','FH Flat','Expected Deposit','Received','Difference']];paidTours.forEach(function(t){var net=t.vendorNet>0?t.vendorNet:Math.round((t.gross-t.comm-(t.fhFlat||0))*100)/100;var rec=t.paidAmount||0,tdiff=Math.round((rec-net)*100)/100;rows.push([t.paidDate,t.date,t.product||'Miami Wow Tour',ch(t.channel).label,t.guide,getPax(t),t.gross.toFixed(2),t.comm.toFixed(2),(t.fhFlat||0).toFixed(2),net.toFixed(2),rec.toFixed(2),(tdiff>=0?'+':'')+tdiff.toFixed(2)]);});downloadCSV(rows,'MWT_BankReconciliation_2026.csv');}
 
-function openEditModal(id){var t=tours.find(function(t){return t.id===id;});if(!t)return;editTourId=id;var product=t.product||'Miami Wow Tour';document.getElementById('em-product').value=product;document.getElementById('em-date').value=t.date;document.getElementById('em-type').value=t.type||'regular';document.getElementById('em-guide').value=t.guide;document.getElementById('em-adults').value=t.adults||0;document.getElementById('em-children').value=t.children||0;document.getElementById('em-infants').value=t.infants||0;document.getElementById('em-channel').value=t.channel;document.getElementById('em-expenses').value=t.otherExp||0;document.getElementById('em-adult-override').value='';document.getElementById('em-child-override').value='';document.getElementById('em-notes').value=t.notes||'';var pax=(t.adults||0)+(t.children||0)+(t.infants||0)||getPax(t);var autoGP=t.type==='private'?80:(t.guide==='Noel'?(pax>3?100:75):(pax>3?75:60));document.getElementById('em-guidepay').value=(t.guidePay!==undefined&&Math.abs(t.guidePay-autoGP)>0.01)?t.guidePay.toFixed(2):'';var tour=TOURS[product]||TOURS['Miami Wow Tour'];document.getElementById('em-adults-label').textContent='Adults ($'+tour.adultPrice+')';document.getElementById('em-children-label').textContent='Children ($'+tour.childPrice+')';document.getElementById('edit-modal-bg').style.display='flex';setTimeout(function(){previewEdit();},50);}
-function previewEdit(){var product=document.getElementById('em-product').value;var adults=parseInt(document.getElementById('em-adults').value,10)||0;var children=parseInt(document.getElementById('em-children').value,10)||0;var infants=parseInt(document.getElementById('em-infants').value,10)||0;var guide=document.getElementById('em-guide').value;var channel=document.getElementById('em-channel').value;var type=document.getElementById('em-type').value;var exp=parseFloat(document.getElementById('em-expenses').value)||0;var aOv=parseFloat(document.getElementById('em-adult-override').value);var cOv=parseFloat(document.getElementById('em-child-override').value);var tour=priceFor(product, channel);document.getElementById('em-adults-label').textContent='Adults ($'+tour.adultPrice+')';document.getElementById('em-children-label').textContent='Children ($'+tour.childPrice+')';document.getElementById('em-adult-override').placeholder=tour.adultPrice;document.getElementById('em-child-override').placeholder=tour.childPrice;var d=calcTourData(adults,children,infants,guide,channel,type,exp,product,aOv,cOv);document.getElementById('em-gross').textContent='$'+d.gross.toFixed(2);document.getElementById('em-comm').textContent='-$'+d.comm.toFixed(2)+' ('+Math.round(CHANNELS[channel].rate*100)+'%)';var fhflatRow=document.getElementById('em-fhflat-row');if(fhflatRow)fhflatRow.style.display=channel==='Fareharbor'?'flex':'none';var fhprocRow=document.getElementById('em-fhproc-row');if(fhprocRow)fhprocRow.style.display='flex';document.getElementById('em-fhproc').textContent='-$'+d.fhProc.toFixed(2);var gpOverride=parseFloat(document.getElementById('em-guidepay').value);var gpDisplay=(!isNaN(gpOverride)&&gpOverride>=0)?gpOverride:d.guidePay;document.getElementById('em-guide-pay').textContent='-$'+gpDisplay.toFixed(2)+((!isNaN(gpOverride)&&gpOverride>=0)?' (override)':' (auto)');var drinksRow=document.getElementById('em-drinks-row');if(drinksRow)drinksRow.style.display=product==='Miami Wow Tour'?'flex':'none';document.getElementById('em-drinks').textContent='-$'+d.drinks.toFixed(2);document.getElementById('em-exp').textContent=exp>0?'-$'+exp.toFixed(2):'$0.00';var pp=Math.round((d.gross-d.comm-(d.fhFlat||0)-(d.fhProc||0)-gpDisplay-(d.drinks||0)-exp)*100)/100;var pel=document.getElementById('em-profit');pel.textContent=(pp>=0?'$':'-$')+Math.abs(pp).toFixed(2);pel.style.color=pp>=0?'var(--teal)':'var(--red)';}
-function saveEdit(){if(!editTourId)return;var t=tours.find(function(t){return t.id===editTourId;});if(!t)return;var product=document.getElementById('em-product').value;var adults=parseInt(document.getElementById('em-adults').value,10)||0;var children=parseInt(document.getElementById('em-children').value,10)||0;var infants=parseInt(document.getElementById('em-infants').value,10)||0;var guide=document.getElementById('em-guide').value;var channel=document.getElementById('em-channel').value;var type=document.getElementById('em-type').value;var exp=parseFloat(document.getElementById('em-expenses').value)||0;var notes=document.getElementById('em-notes').value;var date=document.getElementById('em-date').value;if(!date){toast('Please enter a date.',true);return;}var aOv=parseFloat(document.getElementById('em-adult-override').value);var cOv=parseFloat(document.getElementById('em-child-override').value);var d=calcTourData(adults,children,infants,guide,channel,type,exp,product,aOv,cOv);var gpOverride=parseFloat(document.getElementById('em-guidepay').value);var finalGuidePay=(!isNaN(gpOverride)&&gpOverride>=0)?Math.round(gpOverride*100)/100:d.guidePay;var finalProfit=Math.round((d.gross-d.comm-(d.fhFlat||0)-(d.fhProc||0)-finalGuidePay-(d.drinks||0)-exp)*100)/100;t.product=product;t.date=date;t.type=type;t.guide=guide;t.adults=adults;t.children=children;t.infants=infants;t.pax=adults+children+infants;t.channel=channel;t.otherExp=exp;t.notes=notes;t.gross=d.gross;t.comm=d.comm;t.fhFlat=d.fhFlat;t.fhProc=d.fhProc;t.vendorNet=Math.round((d.gross-d.comm-(d.fhFlat||0))*100)/100;t.guidePay=finalGuidePay;t.drinks=d.drinks;t.profit=finalProfit;saveTours();saveTour(t);closeEditModal();renderTours();renderDashboard();renderGuides();toast('Tour updated!');}
+var emKey='',emPrefill='';
+// Hand-set tour pay to show in the edit window ('' means automatic).
+function editPayPrefill(t,draft){
+  var own=tourMembers(tourKey(t)),st=tourPayState(own);
+  if(tourKey(draft)!==tourKey(t)){
+    var target=tourMembers(tourKey(draft),t.id);
+    if(target.length)st=tourPayState(target);
+    else if(own.length>1)return '';
+  }
+  return st.custom?st.total.toFixed(2):'';
+}
+function openEditModal(id){var t=tours.find(function(t){return t.id===id;});if(!t)return;editTourId=id;var product=t.product||'Miami Wow Tour';document.getElementById('em-product').value=product;document.getElementById('em-date').value=t.date;document.getElementById('em-type').value=t.type||'regular';document.getElementById('em-guide').value=t.guide;document.getElementById('em-adults').value=t.adults||0;document.getElementById('em-children').value=t.children||0;document.getElementById('em-infants').value=t.infants||0;document.getElementById('em-channel').value=t.channel;document.getElementById('em-expenses').value=t.otherExp||0;document.getElementById('em-adult-override').value='';document.getElementById('em-child-override').value='';document.getElementById('em-notes').value=t.notes||'';emKey=tourKey(t);emPrefill=editPayPrefill(t,t);document.getElementById('em-guidepay').value=emPrefill;var tour=TOURS[product]||TOURS['Miami Wow Tour'];document.getElementById('em-adults-label').textContent='Adults ($'+tour.adultPrice+')';document.getElementById('em-children-label').textContent='Children ($'+tour.childPrice+')';document.getElementById('edit-modal-bg').style.display='flex';setTimeout(function(){previewEdit();},50);}
+function previewEdit(){var product=document.getElementById('em-product').value;var adults=parseInt(document.getElementById('em-adults').value,10)||0;var children=parseInt(document.getElementById('em-children').value,10)||0;var infants=parseInt(document.getElementById('em-infants').value,10)||0;var guide=document.getElementById('em-guide').value;var channel=document.getElementById('em-channel').value;var type=document.getElementById('em-type').value;var exp=parseFloat(document.getElementById('em-expenses').value)||0;var aOv=parseFloat(document.getElementById('em-adult-override').value);var cOv=parseFloat(document.getElementById('em-child-override').value);var tour=priceFor(product, channel);document.getElementById('em-adults-label').textContent='Adults ($'+tour.adultPrice+')';document.getElementById('em-children-label').textContent='Children ($'+tour.childPrice+')';document.getElementById('em-adult-override').placeholder=tour.adultPrice;document.getElementById('em-child-override').placeholder=tour.childPrice;var d=calcTourData(adults,children,infants,guide,channel,type,exp,product,aOv,cOv);document.getElementById('em-gross').textContent='$'+d.gross.toFixed(2);document.getElementById('em-comm').textContent='-$'+d.comm.toFixed(2)+' ('+Math.round(CHANNELS[channel].rate*100)+'%)';var fhflatRow=document.getElementById('em-fhflat-row');if(fhflatRow)fhflatRow.style.display=channel==='Fareharbor'?'flex':'none';var fhprocRow=document.getElementById('em-fhproc-row');if(fhprocRow)fhprocRow.style.display='flex';document.getElementById('em-fhproc').textContent='-$'+d.fhProc.toFixed(2);var orig=tours.find(function(t){return t.id===editTourId;});if(!orig)return;
+  var draft={id:editTourId,date:document.getElementById('em-date').value,product:product,guide:guide,type:type,channel:channel,pax:d.pax};
+  var gpEl=document.getElementById('em-guidepay');
+  if(tourKey(draft)!==emKey){emKey=tourKey(draft);var np=editPayPrefill(orig,draft);if(gpEl.value===emPrefill)gpEl.value=np;emPrefill=np;}
+  var mates=tourMembers(tourKey(draft),editTourId),all=mates.concat(draft);
+  var gpOverride=parseFloat(gpEl.value),hasOv=!isNaN(gpOverride)&&gpOverride>=0;
+  var tourPay=hasOv?gpOverride:autoTourPay(all);
+  var carries=mates.every(function(t){return t.id>editTourId;}),gpDisplay=carries?tourPay:0;
+  tourPanel(document.getElementById('em-shared'),mates,all,tourPay,hasOv);
+  document.getElementById('em-guide-pay').textContent=carries?'-$'+gpDisplay.toFixed(2)+(hasOv?' (override)':' (auto)'):'$0.00 (already on this tour)';
+  var drinksRow=document.getElementById('em-drinks-row');if(drinksRow)drinksRow.style.display=product==='Miami Wow Tour'?'flex':'none';document.getElementById('em-drinks').textContent='-$'+d.drinks.toFixed(2);document.getElementById('em-exp').textContent=exp>0?'-$'+exp.toFixed(2):'$0.00';var pp=Math.round((d.gross-d.comm-(d.fhFlat||0)-(d.fhProc||0)-gpDisplay-(d.drinks||0)-exp)*100)/100;var pel=document.getElementById('em-profit');pel.textContent=(pp>=0?'$':'-$')+Math.abs(pp).toFixed(2);pel.style.color=pp>=0?'var(--teal)':'var(--red)';}
+function saveEdit(){if(!editTourId)return;var t=tours.find(function(t){return t.id===editTourId;});if(!t)return;var product=document.getElementById('em-product').value;var adults=parseInt(document.getElementById('em-adults').value,10)||0;var children=parseInt(document.getElementById('em-children').value,10)||0;var infants=parseInt(document.getElementById('em-infants').value,10)||0;var guide=document.getElementById('em-guide').value;var channel=document.getElementById('em-channel').value;var type=document.getElementById('em-type').value;var exp=parseFloat(document.getElementById('em-expenses').value)||0;var notes=document.getElementById('em-notes').value;var date=document.getElementById('em-date').value;if(!date){toast('Please enter a date.',true);return;}var aOv=parseFloat(document.getElementById('em-adult-override').value);var cOv=parseFloat(document.getElementById('em-child-override').value);var d=calcTourData(adults,children,infants,guide,channel,type,exp,product,aOv,cOv);var gpOverride=parseFloat(document.getElementById('em-guidepay').value),hasOv=!isNaN(gpOverride)&&gpOverride>=0;var oldKey=tourKey(t),oldState=tourPayState(tourMembers(oldKey));t.product=product;t.date=date;t.type=type;t.guide=guide;t.adults=adults;t.children=children;t.infants=infants;t.pax=adults+children+infants;t.channel=channel;t.otherExp=exp;t.notes=notes;t.gross=d.gross;t.comm=d.comm;t.fhFlat=d.fhFlat;t.fhProc=d.fhProc;t.vendorNet=Math.round((d.gross-d.comm-(d.fhFlat||0))*100)/100;t.guidePay=d.guidePay;t.drinks=d.drinks;t.profit=d.profit;
+  var all=tourMembers(tourKey(t)),changed=[t].concat(settleTour(all,hasOv?gpOverride:autoTourPay(all)));
+  if(tourKey(t)!==oldKey){var left=tourMembers(oldKey);if(left.length)changed=changed.concat(settleTour(left,payAfterChange(oldState,left)));}
+  saveTours();saveBookings(changed);closeEditModal();renderTours();renderDashboard();renderGuides();toast('Tour updated!');}
 function closeEditModal(){document.getElementById('edit-modal-bg').style.display='none';editTourId=null;}
 
 if(localStorage.getItem('mwt-auth')==='1'){loadAll();}
