@@ -100,7 +100,7 @@ tfoot td{background:var(--bg);font-weight:600;}
 </div>
 <div class="topbar">
   <div class="topbar-brand">Miami <span>Wow</span> Tours</div>
-  <div class="topbar-year">2026</div>
+  <label class="topbar-year">Year <select id="year-select" onchange="setYear(this.value)" style="background:#16294a;color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:5px 8px;font-size:13px;font-family:inherit;margin-left:6px;"></select></label>
   <button onclick="logout()">Sign out</button>
 </div>
 <div class="nav-bar">
@@ -122,7 +122,7 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div class="sec-header">
     <div class="sec-title">Overview</div>
     <select class="sel" id="dash-month" onchange="renderDashboard()">
-      <option value="all">All of 2026</option>
+      <option value="all" data-year="All of ">All of 2026</option>
       <option value="0">January</option><option value="1">February</option><option value="2">March</option>
       <option value="3">April</option><option value="4">May</option><option value="5">June</option>
       <option value="6">July</option><option value="7">August</option><option value="8">September</option>
@@ -142,7 +142,7 @@ tfoot td{background:var(--bg);font-weight:600;}
     <div class="metric"><div class="metric-label">Vendor payments</div><div class="metric-value" id="d-venpay">0</div></div>
   </div>
   <div class="card"><div class="card-title">Revenue by channel (net of commission)</div><div class="channel-grid" id="channel-grid"></div>
-<div class="section-header" style="margin-top:28px;"><div class="section-title">Monthly Attendance</div><div style="font-size:12px;color:var(--text3);">Total guests per month · 2026</div></div>
+<div class="section-header" style="margin-top:28px;"><div class="section-title">Monthly Attendance</div><div style="font-size:12px;color:var(--text3);"><span data-year="Total guests per month · ">Total guests per month · 2026</span></div></div>
 <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 16px 10px;overflow:hidden;"><canvas id="attendance-chart" height="180" style="width:100%;display:block;"></canvas></div></div>
   <div class="card" style="padding:0;overflow:hidden;">
     <div style="padding:1.25rem 1.25rem .75rem;border-bottom:1px solid var(--border);font-size:14px;font-weight:600;">Recent bookings</div>
@@ -196,7 +196,7 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div class="card" style="padding:0;overflow:hidden;"><div class="table-wrap" id="tours-table"></div></div>
 </div>
 <div id="view-guides" class="view">
-  <div class="sec-title" style="margin-bottom:1rem;">Guide performance 2026</div>
+  <div class="sec-title" style="margin-bottom:1rem;"><span data-year="Guide performance ">Guide performance 2026</span></div>
   <div class="card" style="padding:0;overflow:hidden;"><div class="table-wrap" id="guides-table"></div></div>
   <div class="card" style="margin-top:1rem;">
     <div class="card-title">Pay rate reference</div>
@@ -215,7 +215,7 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div class="sec-header">
     <div class="sec-title">Guide pay report</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <select class="sel" id="pr-month" onchange="renderPayReport()"><option value="all">All of 2026</option><option value="0">January</option><option value="1">February</option><option value="2">March</option><option value="3">April</option><option value="4">May</option><option value="5">June</option><option value="6">July</option><option value="7">August</option><option value="8">September</option><option value="9">October</option><option value="10">November</option><option value="11">December</option></select>
+      <select class="sel" id="pr-month" onchange="renderPayReport()"><option value="all" data-year="All of ">All of 2026</option><option value="0">January</option><option value="1">February</option><option value="2">March</option><option value="3">April</option><option value="4">May</option><option value="5">June</option><option value="6">July</option><option value="7">August</option><option value="8">September</option><option value="9">October</option><option value="10">November</option><option value="11">December</option></select>
       <select class="sel" id="pr-guide" onchange="renderPayReport()"><option value="all">All guides</option><option value="Noel">Noel</option><option value="Hugo">Hugo</option><option value="Lanny">Lanny</option><option value="Yari">Yari</option><option value="Raul">Raul</option><option value="Joanna">Joanna</option></select>
       <button class="btn-secondary btn-sm" onclick="exportPayCSV()">Export CSV</button>
     </div>
@@ -253,7 +253,7 @@ tfoot td{background:var(--bg);font-weight:600;}
 </div>
 <div id="view-expenses" class="view">
   <div class="sec-header">
-    <div class="sec-title">Expense ledger 2026</div>
+    <div class="sec-title"><span data-year="Expense ledger ">Expense ledger 2026</span></div>
     <div style="display:flex;gap:8px;">
       <select class="sel" id="exp-mf" onchange="renderExpenses()"><option value="all">All months</option><option value="0">January</option><option value="1">February</option><option value="2">March</option><option value="3">April</option><option value="4">May</option><option value="5">June</option><option value="6">July</option><option value="7">August</option><option value="8">September</option><option value="9">October</option><option value="10">November</option><option value="11">December</option></select>
       <button class="btn-secondary btn-sm" onclick="exportExpCSV()">Export CSV</button>
@@ -282,7 +282,7 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div class="sec-header">
     <div class="sec-title">Bank reconciliation</div>
     <div style="display:flex;gap:8px;align-items:center;">
-      <select class="sel" id="rec-month" onchange="renderReconcile()"><option value="all">All of 2026</option><option value="0">January</option><option value="1">February</option><option value="2">March</option><option value="3">April</option><option value="4">May</option><option value="5">June</option><option value="6">July</option><option value="7">August</option><option value="8">September</option><option value="9">October</option><option value="10">November</option><option value="11">December</option></select>
+      <select class="sel" id="rec-month" onchange="renderReconcile()"><option value="all" data-year="All of ">All of 2026</option><option value="0">January</option><option value="1">February</option><option value="2">March</option><option value="3">April</option><option value="4">May</option><option value="5">June</option><option value="6">July</option><option value="7">August</option><option value="8">September</option><option value="9">October</option><option value="10">November</option><option value="11">December</option></select>
       <button class="btn-secondary btn-sm" onclick="exportReconcileCSV()">Export CSV</button>
     </div>
   </div>
@@ -351,7 +351,7 @@ tfoot td{background:var(--bg);font-weight:600;}
   <div style="color:#fff;font-size:16px;font-weight:500;" id="loading-msg">Loading...</div>
   <div style="width:40px;height:40px;border:3px solid rgba(255,255,255,0.2);border-top-color:#4dd9a8;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
 </div>
-<script src="https://miamiwowtours.github.io/mwt-manager/app.js?v=3"></script>
+<script src="https://miamiwowtours.github.io/mwt-manager/app.js?v=4"></script>
 
 
 <script>
@@ -365,14 +365,15 @@ tfoot td{background:var(--bg);font-weight:600;}
     canvas.style.width=W+'px';canvas.style.height=H+'px';
     var ctx=canvas.getContext('2d');
     var mp=[0,0,0,0,0,0,0,0,0,0,0,0],mt=[0,0,0,0,0,0,0,0,0,0,0,0];
-    if(typeof tours!=='undefined')tours.forEach(function(t){var mo=new Date(t.date+'T00:00:00').getMonth();mp[mo]+=(t.pax||t.totalPax||0);});if(typeof tours!=='undefined')mt=mt.map(function(_,mo){return countTours(tours.filter(function(t){return fmtM(t.date)===mo;}));});
+    var tours=typeof inYear==='function'?inYear(window.tours||[]):[];
+    tours.forEach(function(t){var mo=new Date(t.date+'T00:00:00').getMonth();mp[mo]+=(t.pax||t.totalPax||0);});mt=mt.map(function(_,mo){return countTours(tours.filter(function(t){return fmtM(t.date)===mo;}));});
     var mx=Math.max.apply(null,mp)||1;
     var pL=8,pR=8,pT=18,pB=24,cW=W-pL-pR,cH=H-pT-pB;
     var gap=Math.floor(cW/12),bW=Math.max(8,Math.floor(gap*0.65));
     ctx.clearRect(0,0,W,H);
     var lc='rgba(0,0,0,0.50)',bc='#4dd9a8',ba='#2cb888',zc='rgba(0,0,0,0.08)';
     var MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    var cur=new Date().getMonth();
+    var cur=viewYear===new Date().getFullYear()?new Date().getMonth():-1;
     for(var i=0;i<12;i++){
       var bx=pL+i*gap+Math.floor((gap-bW)/2),bh,fc;
       if(mp[i]===0){bh=2;fc=zc;}else{bh=Math.max(4,Math.round(cH*mp[i]/mx));fc=i===cur?ba:bc;}
